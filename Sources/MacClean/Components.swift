@@ -65,7 +65,7 @@ struct GradientButtonStyle: ButtonStyle {
             .padding(.vertical, 12)
             .background(Capsule().fill(LinearGradient(colors: enabled ? colors : [.gray.opacity(0.5)],
                                                       startPoint: .leading, endPoint: .trailing)))
-            .shadow(color: (enabled ? colors.first! : .clear).opacity(0.4), radius: 10, y: 4)
+            .shadow(color: (enabled ? (colors.first ?? .clear) : .clear).opacity(0.4), radius: 10, y: 4)
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.snappy, value: configuration.isPressed)
     }

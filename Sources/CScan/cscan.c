@@ -405,6 +405,7 @@ void cs_free(cs_scan *s) {
 
 cs_stats cs_get_stats(cs_scan *s) { return (cs_stats){ s->bytes, s->files, s->dirs, s->denied }; }
 bool cs_ready(cs_scan *s) { return atomic_load(&s->ready); }
+uint8_t cs_group(cs_scan *s, uint32_t n) { return at(s, n)->group; }
 int64_t cs_group_size(cs_scan *s, uint8_t id) { return atomic_load(&s->gsize[id]); }
 bool cs_group_done(cs_scan *s, uint8_t id) { return atomic_load(&s->gseen[id]) && atomic_load(&s->gpending[id]) == 0; }
 uint32_t cs_first_child(cs_scan *s, uint32_t n) { return atomic_load_explicit(&at(s, n)->child, memory_order_acquire); }
@@ -540,7 +541,10 @@ int cs_denied(cs_scan *s, cs_spot *out, int cap) {
     return take_spots(&o, out, cap);
 }
 
-void cs_subtract(cs_scan *s, uint32_t n, int64_t b) { charge(s, n, -b); }
+void cs_subtract(cs_scan *s, uint32_t n, int64_t b) {
+    if (atomic_load(&at(s, n)->flags) & F_REMOVED) return;
+    charge(s, n, -b);
+}
 
 /// Moves the bytes under `n` that `n`'s own group was not charged for back out of their groups.
 static void regroup(cs_scan *s, uint32_t n, uint8_t from) {

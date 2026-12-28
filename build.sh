@@ -16,7 +16,7 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 # (ad-hoc signatures change every build → privacy prompts again). Override with SIGN_ID=...
 if [ -z "${SIGN_ID:-}" ]; then
   IDS=$(security find-identity -v -p codesigning 2>/dev/null | grep "Apple Development" || true)
-  SIGN_ID=$(echo "$IDS" | grep "$(id -F)" | head -1 | awk '{print $2}')
+  SIGN_ID=$(echo "$IDS" | { grep "$(id -F)" || true; } | head -1 | awk '{print $2}')
   [ -n "$SIGN_ID" ] || SIGN_ID=$(echo "$IDS" | head -1 | awk '{print $2}')
 fi
 codesign --force --deep -s "${SIGN_ID:--}" "$APP"

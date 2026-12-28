@@ -48,21 +48,28 @@ final class ExplorerStore: ObservableObject {
     }
 
     @Published private(set) var stack = [Crumb(place: .heavy, title: "Tổng quan")]
-    @Published private(set) var entries: [Entry] = []
+    @Published private(set) var entries: [Entry] = [] { didSet { updateQuick() } }
+    /// Row id → what can be deleted inside it, for rows that cannot be deleted whole. Same items as "Dọn dẹp".
+    @Published private(set) var quick: [String: [Entry]] = [:]
+    @Published private(set) var pageQuick: [Entry] = []
+    @Published var marked: Set<String> = []     // ticked rows of this page
     @Published private(set) var scanning = false
     @Published private(set) var rescanning = false
     @Published private(set) var deleting = false
     @Published var error: String?
     // "Dọn dẹp" page, see Picks.swift
-    @Published var picks: [Pick] = [] { didSet { updateSelection() } }
+    @Published var picks: [Pick] = [] { didSet { updateSelection(); updateQuick() } }
     @Published var picking = false
     @Published var selected: Set<String> = [] { didSet { updateSelection() } }
     @Published private(set) var selectedSize: Int64 = 0   // kept, not recomputed on every redraw of thousands of items
     @Published var freed: Int64?
+    @Published private(set) var toastID = 0
+    @Published private(set) var trashed: Int64 = 0       // part of the last deletion that still sits in the Trash
     @Published private(set) var measuring = false      // administrator pass
     @Published private(set) var stats = cs_stats()
     @Published private(set) var seconds: Double = 0
     @Published private(set) var dataUsed: Int64 = 0
+    @Published private(set) var swapUsed: Int64 = 0
     private(set) var scan: DiskScan?
     private var started = Date()
     var simulators: Task<(devices: [Simulators.Device], runtimes: [Simulators.Runtime]), Never>?
@@ -93,6 +100,48 @@ final class ExplorerStore: ObservableObject {
         if n != selectedSize { selectedSize = n }
     }
 
+    private func updateQuick() {
+        guard let scan, !scanning, !picks.isEmpty else {
+            if !quick.isEmpty { quick = [:] }
+            if !pageQuick.isEmpty { pageQuick = [] }
+            return
+        }
+        let items = picks.flatMap(\.items).map { e in (e, e.url?.path ?? "", Self.group(of: e, scan)) }
+        let overview = stack.last?.place == .heavy
+        func inside(_ place: Place) -> [Entry] {
+            switch place {
+            case .heavy: return []
+            case .group(let id): return items.filter { $0.2 == id }.map(\.0)
+            case .folder(let n):
+                let path = scan.url(n).path, prefix = path == "/" ? path : path + "/"
+                // On the overview, folders inside a group are listed (and counted) by that group's row
+                return items.filter { $0.1.hasPrefix(prefix) && (!overview || $0.2 == 0) }.map(\.0)
+            }
+        }
+        var out: [String: [Entry]] = [:]
+        for e in entries where e.removal == nil {
+            if let place = e.open?.place { let found = inside(place); if !found.isEmpty { out[e.id] = found } }
+        }
+        quick = out
+        pageQuick = stack.last.map { inside($0.place) } ?? []
+    }
+
+    nonisolated static func group(of e: Entry, _ s: DiskScan) -> UInt8 {
+        switch e.removal {
+        case .simDevice?, .simRuntime?: simulatorGroup
+        default: (e.node ?? e.parent).map(s.group) ?? 0
+        }
+    }
+
+    var markedItems: [Entry] { entries.filter { marked.contains($0.id) && canDelete($0) } }
+    func mark(_ e: Entry) { if marked.contains(e.id) { marked.remove(e.id) } else { marked.insert(e.id) } }
+
+    /// What really disappears: a row may show less, because folders of other groups inside it are listed there.
+    func fullSize(_ e: Entry) -> Int64 {
+        guard let scan, let n = e.node else { return e.size }
+        return max(e.size, scan.size(n))
+    }
+
     // MARK: Scanning
 
     func start(fullDisk: Bool) {
@@ -101,6 +150,7 @@ final class ExplorerStore: ObservableObject {
         guard let s = DiskScan(fullDisk: fullDisk) else { return }
         scan = s
         scanning = true
+        rescanning = false
         finished = false
         unlocked = false
         started = Date()
@@ -108,8 +158,10 @@ final class ExplorerStore: ObservableObject {
         simulators = Task.detached { Simulators.load() }
         largeFiles = Task.detached { Scanner.spotlightLargeFiles(1_000_000_000) }
         dataUsed = DiskScan.volumeUsed(DiskScan.root)
+        swapUsed = DiskScan.volumeUsed("/System/Volumes/VM")
         stack = [stack[0].place == .heavy ? stack[0] : Crumb(place: .heavy, title: "Tổng quan")]
         entries = []
+        marked = []
         picks = []
         selected = []
         refresh()
@@ -128,6 +180,7 @@ final class ExplorerStore: ObservableObject {
             scanning = false
             finished = true
             dataUsed = DiskScan.volumeUsed(DiskScan.root)
+            swapUsed = DiskScan.volumeUsed("/System/Volumes/VM")
             findPicks(resetSelection: true)
             refresh()
         }
@@ -149,6 +202,7 @@ final class ExplorerStore: ObservableObject {
                 default: break
                 }
             }
+            guard scan === self.scan else { return }
             rescanning = false
             changed(app)
         }
@@ -179,6 +233,7 @@ final class ExplorerStore: ObservableObject {
 
     private func changed(_ app: AppState) {
         dataUsed = DiskScan.volumeUsed(DiskScan.root)
+        swapUsed = DiskScan.volumeUsed("/System/Volumes/VM")
         // The folder being shown may be gone
         while stack.count > 1, case .folder(let n) = stack.last!.place, let u = scan?.url(n), access(u.path, F_OK) != 0 { stack.removeLast() }
         refresh()
@@ -199,6 +254,7 @@ final class ExplorerStore: ObservableObject {
 
     private func go(_ s: [Crumb]) {
         stack = s
+        marked = []
         entries = []
         refresh()
     }
@@ -330,9 +386,7 @@ final class ExplorerStore: ObservableObject {
     nonisolated private static func spotRow(_ s: DiskScan, _ spot: cs_spot) -> Entry {
         let url = s.url(spot.node)
         let parent = url.deletingLastPathComponent().path.replacingOccurrences(of: Scanner.home.path, with: "~")
-        let whole = s.size(spot.node)
-        return Entry(id: "d\(spot.node)", title: url.lastPathComponent,
-                     subtitle: parent + (whole - spot.own > 50_000_000 ? "" : ""),
+        return Entry(id: "d\(spot.node)", title: url.lastPathComponent, subtitle: parent,
                      size: spot.own, url: url, open: Crumb(place: .folder(spot.node), title: url.lastPathComponent),
                      node: spot.node, locked: s.denied(spot.node))
     }
@@ -392,8 +446,15 @@ final class ExplorerStore: ObservableObject {
 
     func canDelete(_ e: Entry) -> Bool { !scanning && !deleting && e.removal != nil }
 
-    func delete(_ items: [Entry], app: AppState) {
-        guard let scan, !deleting, !scanning, !items.isEmpty else { return }
+    func delete(_ wanted: [Entry], app: AppState) {
+        guard let scan, !deleting, !scanning, !rescanning, !wanted.isEmpty else { return }
+        // Something inside another item goes with it
+        let paths = Set(wanted.compactMap { $0.url?.path })
+        let items = wanted.filter { e in
+            var u = e.url?.deletingLastPathComponent()
+            while let p = u, p.path != "/" { if paths.contains(p.path) { return false }; u = p.deletingLastPathComponent() }
+            return true
+        }
         deleting = true
         let before = DiskScan.containerUsed()
         Task {
@@ -405,6 +466,7 @@ final class ExplorerStore: ObservableObject {
                 }
             }
             let done = result.filter { $0.1 == nil }.map(\.0)
+            trashed = done.filter { $0.removal == .trash }.reduce(0) { $0 + fullSize($1) }
             for e in done { forget(e, scan, toTrash: e.removal == .trash) }
             let ids = Set(done.map(\.id))
             withAnimation(.spring) {
@@ -412,6 +474,8 @@ final class ExplorerStore: ObservableObject {
                 for i in picks.indices { picks[i].items.removeAll { ids.contains($0.id) } }
                 picks.removeAll { $0.items.isEmpty }
                 selected.subtract(ids)
+                marked.subtract(ids)
+                toastID += 1
                 freed = max(0, before - DiskScan.containerUsed())   // measured, not estimated
             }
             let failed = result.compactMap { r in r.1.map { "\(r.0.title): \($0)" } }

@@ -3,6 +3,7 @@ import Darwin
 import IOKit
 
 struct DiskInfo {
+    var name = "Macintosh HD"
     var total: Int64 = 0
     var free: Int64 = 0
     var used: Int64 { total - free }
@@ -51,15 +52,16 @@ extension MemInfo {
 
 enum SystemInfo {
     static func disk() -> DiskInfo {
-        let v = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
-        return DiskInfo(total: Int64(v?.volumeTotalCapacity ?? 0), free: v?.volumeAvailableCapacityForImportantUsage ?? 0)
+        let v = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
+        return DiskInfo(name: v?.volumeName ?? "Macintosh HD", total: Int64(v?.volumeTotalCapacity ?? 0), free: v?.volumeAvailableCapacityForImportantUsage ?? 0)
     }
 
     /// TCC-protected folder readable ⇒ Full Disk Access granted.
     static func hasFullDiskAccess() -> Bool {
-        let probe = Scanner.home.appendingPathComponent("Library/Safari").path
-        guard FileManager.default.fileExists(atPath: probe) else { return true }
-        return (try? FileManager.default.contentsOfDirectory(atPath: probe)) != nil
+        let fm = FileManager.default
+        let probes = ["Library/Safari", "Library/Messages", "Library/Mail"].map { Scanner.home.appendingPathComponent($0).path }
+        guard let probe = probes.first(where: { fm.fileExists(atPath: $0) }) else { return true }
+        return (try? fm.contentsOfDirectory(atPath: probe)) != nil
     }
 
     static func memory() -> MemInfo {

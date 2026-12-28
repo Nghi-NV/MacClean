@@ -14,7 +14,7 @@ struct CleanView: View {
                 PageHeader(section: .clean) {
                     if ex.hasScan {
                         IconButton(symbol: "arrow.clockwise", help: "Quét lại toàn ổ", tint: .purple) { ex.start(fullDisk: app.hasFullDisk) }
-                            .disabled(ex.scanning || ex.deleting)
+                            .disabled(ex.scanning || ex.rescanning || ex.deleting)
                     }
                 }
                 if !app.hasFullDisk { FullDiskBanner() }
@@ -30,7 +30,7 @@ struct CleanView: View {
             }
             .pagePadding()
         }
-        .overlay(alignment: .top) { freedToast }
+        .overlay(alignment: .top) { FreedToast() }
         // Without Full Disk Access a scan can trigger privacy prompts, so wait for the user
         .onAppear { if app.hasFullDisk, !ex.hasScan { ex.start(fullDisk: true) } }
         .alert("Xóa \(Fmt.bytes(selectedSize))?", isPresented: $confirm) {
@@ -141,7 +141,7 @@ struct CleanView: View {
     }
 
     @ViewBuilder private var swapTip: some View {
-        let swap = ex.entries.first { $0.id == "swap" }?.size ?? 0
+        let swap = ex.swapUsed
         if swap > 8_000_000_000 {
             HStack(spacing: 12) {
                 IconTile(symbol: "arrow.counterclockwise", colors: [.pink, .red], size: 32)
@@ -150,22 +150,6 @@ struct CleanView: View {
                 Text("+\(Fmt.bytes(swap))").font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(.green)
             }
             .card(padding: 14)
-        }
-    }
-
-    @ViewBuilder private var freedToast: some View {
-        if let freed = ex.freed {
-            Label(freed > 0 ? "Đã giải phóng \(Fmt.bytes(freed))" : "Đã xóa", systemImage: "checkmark.seal.fill")
-                .font(.headline).foregroundStyle(.white)
-                .padding(.horizontal, 20).padding(.vertical, 12)
-                .background(Capsule().fill(LinearGradient(colors: [.green, .mint], startPoint: .leading, endPoint: .trailing)))
-                .shadow(color: .green.opacity(0.4), radius: 12, y: 4)
-                .padding(.top, Metrics.top)
-                .transition(.move(edge: .top).combined(with: .opacity))
-                .task {
-                    try? await Task.sleep(for: .seconds(4))
-                    withAnimation(.spring) { ex.freed = nil }
-                }
         }
     }
 }

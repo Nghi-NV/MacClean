@@ -164,7 +164,7 @@ struct DiskFooter: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "internaldrive.fill").font(.system(size: 11)).foregroundStyle(.secondary)
-                Text("Macintosh HD").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                Text(app.disk.name).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 Text("\(Int(app.disk.fraction * 100))%").font(.system(size: 11, weight: .bold, design: .rounded))
                     .foregroundStyle(app.disk.fraction > 0.9 ? .orange : .secondary)

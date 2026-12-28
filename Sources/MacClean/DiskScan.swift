@@ -121,6 +121,7 @@ final class DiskScan: @unchecked Sendable {
     func groupSize(_ id: UInt8) -> Int64 { cs_group_size(p, id) }
     func groupDone(_ id: UInt8) -> Bool { cs_group_done(p, id) }
     func size(_ n: UInt32) -> Int64 { cs_size(p, n) }
+    func group(_ n: UInt32) -> UInt8 { cs_group(p, n) }
     func name(_ n: UInt32) -> String { String(cString: cs_name(p, n)) }
     func denied(_ n: UInt32) -> Bool { cs_flags(p, n) != 0 }
 
@@ -181,10 +182,14 @@ final class DiskScan: @unchecked Sendable {
         let list = FileManager.default.temporaryDirectory.appendingPathComponent("macclean-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: list) }
         guard (try? Data(byPath.keys.joined(separator: "\0").utf8).write(to: list, options: .atomic)) != nil else { return false }
-        let sh = "/usr/bin/xargs -0 /usr/bin/du -skx < '\(list.path)' 2>/dev/null || true"
         let out = Pipe(), osa = Process()
         osa.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        osa.arguments = ["-e", "do shell script \"\(sh)\" with prompt \"MacClean cần quyền quản trị để đọc thư mục hệ thống.\" with administrator privileges without altering line endings"]
+        osa.arguments = [
+            "-e", "on run argv",
+            "-e", "do shell script \"/usr/bin/xargs -0 /usr/bin/du -skx -- < \" & quoted form of (item 1 of argv) & \" 2>/dev/null || true\" with prompt \"MacClean cần quyền quản trị để đọc thư mục hệ thống.\" with administrator privileges without altering line endings",
+            "-e", "end run",
+            list.path,
+        ]
         osa.standardOutput = out
         osa.standardError = FileHandle.nullDevice
         guard (try? osa.run()) != nil else { return false }

@@ -40,6 +40,7 @@ uint32_t cs_next(cs_scan *, uint32_t node);
 const char *cs_name(cs_scan *, uint32_t node);
 int64_t cs_size(cs_scan *, uint32_t node);
 uint32_t cs_flags(cs_scan *, uint32_t node);
+uint8_t cs_group(cs_scan *, uint32_t node);   // innermost group, 0 = none
 int cs_path(cs_scan *, uint32_t node, char *buf, int cap);   // length, or -1
 
 // Once ready

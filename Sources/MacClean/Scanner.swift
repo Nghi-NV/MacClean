@@ -123,7 +123,7 @@ enum Cleaner {
         let comps = rel.split(separator: "/")
         let protected = ["Library", "Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", "Public", "Applications",
                          // keys, credentials, shell & tool config
-                         ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config", ".local", ".gitconfig",
+                         ".Trash", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config", ".local", ".gitconfig",
                          ".zshrc", ".zprofile", ".zshenv", ".bashrc", ".bash_profile", ".profile", ".netrc", ".npmrc"]
         if let top = comps.first, protected.contains(String(top)), comps.count == 1 || top.hasPrefix(".") { return false }
         if comps.count <= 2 && comps.first == "Library" { return false }

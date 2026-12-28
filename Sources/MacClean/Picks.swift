@@ -89,7 +89,15 @@ extension ExplorerStore {
                 }
                 if e.removal != nil, e.advice?.level != .keep, !safeOnly || e.advice?.level == .delete { judged.add(e) }
             }
-            let good = judged.all.sorted { ($0.size, $1.id) > ($1.size, $0.id) }
+            // The same folder may come from two sources, or lie inside another candidate: count it once
+            var seen = Set<String>()
+            let paths = Set(judged.all.compactMap { $0.url?.path })
+            let good = judged.all.filter { e in
+                guard seen.insert(e.id).inserted else { return false }
+                var p = (e.url?.path ?? "")[...]
+                while let cut = p.lastIndex(of: "/") { p = p[..<cut]; if paths.contains(String(p)) { return false } }
+                return true
+            }.sorted { ($0.size, $1.id) > ($1.size, $0.id) }
             claimed.formUnion(good.compactMap { $0.url?.path })
             for safe in [true, false] {
                 let items = good.filter { ($0.advice?.level == .delete) == safe }
@@ -105,7 +113,7 @@ extension ExplorerStore {
         add(Kind(id: "sim", title: "iPhone, iPad giả lập", safeHint: "Ít dùng", askHint: "Dùng gần đây", icon: "iphone.gen3", colors: [.blue, .indigo]),
             simulatorRows(s, sims).filter { $0.removal != nil })
 
-        // "…/house-control/target" is recognised by its project, not by "target"
+        // "…/my-app/target" is recognised by its project, not by "target"
         let builds = s.groupRoots(12, max: 2000).map { r in entry(r.node, s.url(r.node).deletingLastPathComponent().lastPathComponent) }
         let xcode = (kids(home + "/Library/Developer/Xcode/DerivedData") + kids(home + "/Library/Developer/XcodeBuildMCP/workspaces")).map { e -> Entry in
             guard let cut = e.title.lastIndex(of: "-"), let n = e.node else { return e }

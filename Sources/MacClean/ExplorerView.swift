@@ -4,6 +4,7 @@ struct ExplorerView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var ex: ExplorerStore
     @State private var pending: [ExplorerStore.Entry] = []
+    @State private var quick: QuickDelete?
 
     private struct Root { let icon, help: String; let path: String? }
     private let roots = [
@@ -52,15 +53,17 @@ struct ExplorerView: View {
                             .help("Phần dung lượng đọc được. Dữ liệu dùng chung chỉ tính một lần.")
                     }
                     Spacer()
-                    if !ex.suggested.isEmpty {
-                        Button { pending = ex.suggested } label: {
-                            Label("Xóa \(ex.suggested.count) mục · \(Fmt.bytes(ex.suggested.reduce(0) { $0 + $1.size }))", systemImage: "trash.fill")
-                                .font(.callout.weight(.semibold)).foregroundStyle(.white)
-                                .padding(.horizontal, 14).padding(.vertical, 7)
-                                .background(Capsule().fill(.green.gradient))
+                    let marked = ex.markedItems, suggested = ex.suggested
+                    if !marked.isEmpty {
+                        IconButton(symbol: "xmark", help: "Bỏ chọn") { ex.marked = [] }
+                        deleteButton(marked, .red) { pending = marked }
+                    } else if !suggested.isEmpty {
+                        deleteButton(suggested, .green) { pending = suggested }
+                    } else if !ex.pageQuick.isEmpty {
+                        let safe = ex.pageQuick.filter { $0.advice?.level == .delete }
+                        deleteButton(safe.isEmpty ? ex.pageQuick : safe, safe.isEmpty ? .orange : .green) {
+                            quick = QuickDelete(title: ex.stack.last?.title ?? "", items: ex.pageQuick)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(ex.deleting)
                     }
                     if ex.scanning || ex.measuring || ex.deleting || ex.rescanning { ProgressView().controlSize(.small) }
                     if ex.scanning {
@@ -73,12 +76,18 @@ struct ExplorerView: View {
 
             ScrollView {
                 map
+                let markColumn = ex.entries.contains { $0.removal != nil }
                 LazyVStack(spacing: 2) {
                     ForEach(ex.entries) { e in
                         EntryRow(entry: e, maxSize: ex.maxSize,
                                  onOpen: { if let c = e.open { ex.open(c) } },
                                  onRescan: ex.canRescan && e.open != nil ? { ex.rescan(e, app: app) } : nil,
                                  onDelete: ex.canDelete(e) ? { pending = [e] } : nil,
+                                 inside: ex.quick[e.id],
+                                 onQuick: { quick = QuickDelete(title: e.title, items: ex.quick[e.id] ?? []) },
+                                 marked: ex.marked.contains(e.id),
+                                 onMark: ex.canDelete(e) ? { ex.mark(e) } : nil,
+                                 markColumn: markColumn,
                                  onUnlock: ex.canUnlock(e) ? { ex.unlock() } : nil)
                     }
                 }
@@ -87,6 +96,8 @@ struct ExplorerView: View {
             .card(padding: 4)
         }
         .pagePadding()
+        .overlay(alignment: .top) { FreedToast() }
+        .sheet(item: $quick) { q in QuickDeleteSheet(quick: q) { ex.delete($0, app: app) } }
         // Scanned only when the tab is opened, so launching the app touches no private folders
         .onAppear { if !ex.hasScan { ex.start(fullDisk: app.hasFullDisk) } }
         .alert(pending.count == 1 ? "Xóa \(pending[0].title)?" : "Xóa \(pending.count) mục?",
@@ -99,12 +110,29 @@ struct ExplorerView: View {
         } message: { Text(ex.error ?? "") }
     }
 
+    private func deleteButton(_ items: [ExplorerStore.Entry], _ tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label("Xóa \(items.count) mục · \(Fmt.bytes(items.reduce(0) { $0 + ex.fullSize($1) }))", systemImage: "trash.fill")
+                .font(.callout.weight(.semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(Capsule().fill(tint.gradient))
+        }
+        .buttonStyle(.plain)
+        .disabled(ex.deleting || ex.rescanning)
+    }
+
     /// Tiles coloured by verdict: green can go, orange maybe, grey stays.
     private var map: some View {
         let top = Array(ex.entries.prefix(28))
         return VStack(spacing: 8) {
             Treemap(items: top, weight: { Double($0.size) }) { e, size in
                 MapTile(entry: e, size: size) { if let c = e.open { ex.open(c) } }
+                    .contextMenu {
+                        if let c = e.open { Button("Mở") { ex.open(c) } }
+                        if let url = e.url { Button("Hiện trong Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+                        if ex.canDelete(e) { Button("Xóa…", role: .destructive) { pending = [e] } }
+                        else if let q = ex.quick[e.id] { Button("Xóa…", role: .destructive) { quick = QuickDelete(title: e.title, items: q) } }
+                    }
             }
             .frame(height: 250)
             HStack(spacing: 16) {
@@ -120,12 +148,12 @@ struct ExplorerView: View {
     }
 
     private var confirmText: String {
-        var lines = [Fmt.bytes(pending.reduce(0) { $0 + $1.size })]
+        var lines = [Fmt.bytes(pending.reduce(0) { $0 + ex.fullSize($1) })]
         if pending.count == 1, let e = pending.first {
             if let a = e.advice { lines.append("\(a.title) · \(a.reason)") }
             if let url = e.url { lines.append(url.path) }
         } else {
-            lines += pending.prefix(8).map { "• \($0.title) (\(Fmt.bytes($0.size)))" }
+            lines += pending.prefix(8).map { "• \($0.title) (\(Fmt.bytes(ex.fullSize($0))))" }
             if pending.count > 8 { lines.append("… và \(pending.count - 8) mục khác") }
         }
         var notes: [String] = []
@@ -203,6 +231,11 @@ struct EntryRow: View {
     let onOpen: () -> Void
     let onRescan: (() -> Void)?
     let onDelete: (() -> Void)?
+    var inside: [ExplorerStore.Entry]?      // deletable contents, when the row itself has to stay
+    var onQuick: () -> Void = {}
+    var marked = false
+    var onMark: (() -> Void)?
+    var markColumn = false          // some row on this page can be ticked
     var onUnlock: (() -> Void)?
     @State private var hover = false
 
@@ -211,6 +244,10 @@ struct EntryRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
+            if markColumn {
+                Button { onMark?() } label: { Check(state: marked ? .on : .off, tint: .red, size: 18) }
+                    .buttonStyle(.plain).disabled(onMark == nil).opacity(onMark == nil ? 0 : 1)
+            }
             if let icon = entry.icon { IconTile(symbol: icon, colors: entry.colors, size: 30) }
             else if let url = entry.url { FileIcon(url: url, size: 30) }
             VStack(alignment: .leading, spacing: 5) {
@@ -238,8 +275,9 @@ struct EntryRow: View {
                         .opacity(hover ? 1 : 0)
                 }
                 if let onDelete { IconButton(symbol: "trash", help: "Xóa", tint: .red, action: onDelete) }
+                else if let inside { quickButton(inside) }
             }
-            .frame(width: 96, alignment: .trailing)
+            .frame(width: 164, alignment: .trailing)
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).opacity(entry.open != nil ? 1 : 0)
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -248,5 +286,20 @@ struct EntryRow: View {
         .onHover { hover = $0 }
         .onTapGesture { if entry.open != nil { onOpen() } }
         .help(entry.url?.path ?? entry.subtitle ?? entry.title)
+    }
+
+    /// Green: how much is safe to delete in here. Orange: nothing is certain, the user has to choose.
+    private func quickButton(_ items: [ExplorerStore.Entry]) -> some View {
+        let safe = items.filter { $0.advice?.level == .delete }.reduce(Int64(0)) { $0 + $1.size }
+        let tint: Color = safe > 0 ? .green : .orange
+        return Button(action: onQuick) {
+            Label(safe > 0 ? Fmt.bytes(safe) : "Chọn", systemImage: "trash.fill")
+                .font(.caption.weight(.bold)).monospacedDigit().lineLimit(1).fixedSize()
+                .foregroundStyle(tint)
+                .padding(.horizontal, 9).frame(height: 28)
+                .background(Capsule().fill(tint.opacity(0.15)))
+        }
+        .buttonStyle(.plain)
+        .help(safe > 0 ? "Nên xóa \(Fmt.bytes(safe))" : "Chọn mục để xóa")
     }
 }
