@@ -54,11 +54,24 @@ A fast, lightweight, native macOS utility for disk cleanup, storage exploration,
 - **macOS 14.0 (Sonoma)** or later
 - **Swift 5.10+** (Xcode 15.3+ or Xcode Command Line Tools) to build from source
 
+## Download
+
+Download the latest universal binary (Apple Silicon & Intel) from [GitHub Releases](https://github.com/Nghi-NV/MacClean/releases).
+
+If macOS Gatekeeper blocks the first launch of an ad-hoc signed release, clear the quarantine attribute after moving **MacClean.app** to `/Applications`:
+
+```bash
+xattr -cr /Applications/MacClean.app
+```
+
 ## Build & Install
 
 ```bash
 # Build build/MacClean.app
 ./build.sh
+
+# Build universal binary (arm64 + x86_64)
+./build.sh --universal
 
 # Build and launch
 ./build.sh --open

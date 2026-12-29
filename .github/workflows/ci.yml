@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Info.plist and scripts
+        run: |
+          plutil -lint Resources/Info.plist
+          bash -n build.sh
+
+      - name: Build (strict warnings)
+        run: swift build -c release -Xcc -Wall -Xcc -Wextra -Xswiftc -warnings-as-errors
+
+      - name: Bundle app
+        run: |
+          SIGN_ID="-" ./build.sh
+          codesign --verify --deep --strict build/MacClean.app

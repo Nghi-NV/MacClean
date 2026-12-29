@@ -1,14 +1,25 @@
 #!/bin/bash
-# Build MacClean.app  —  ./build.sh [--open | --install]
+# Build MacClean.app  —  ./build.sh [--universal] [--open | --install]
 set -euo pipefail
 cd "$(dirname "$0")"
 
-swift build -c release
+BUILD_FLAGS=()
+ACTION=""
+for arg in "$@"; do
+  case "$arg" in
+    --universal) BUILD_FLAGS+=(--arch arm64 --arch x86_64) ;;
+    --open|--install) ACTION="$arg" ;;
+    *) echo "Usage: $0 [--universal] [--open | --install]" >&2; exit 1 ;;
+  esac
+done
+
+swift build -c release ${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"}
+BIN_DIR=$(swift build -c release ${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"} --show-bin-path)
 
 APP=build/MacClean.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/MacClean "$APP/Contents/MacOS/"
+cp "$BIN_DIR/MacClean" "$APP/Contents/MacOS/"
 cp Resources/Info.plist "$APP/Contents/"
 [ -f Resources/AppIcon.icns ] || swift scripts/make_icon.swift Resources
 cp Resources/AppIcon.icns "$APP/Contents/Resources/"
@@ -22,8 +33,8 @@ fi
 codesign --force --deep -s "${SIGN_ID:--}" "$APP"
 
 echo "✅ $APP"
-if [ "${1:-}" = "--open" ]; then open "$APP"; fi
-if [ "${1:-}" = "--install" ]; then
+if [ "$ACTION" = "--open" ]; then open "$APP"; fi
+if [ "$ACTION" = "--install" ]; then
   osascript -e 'tell application id "com.lumi.macclean" to quit' >/dev/null 2>&1 || true
   for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x MacClean >/dev/null || break; sleep 0.5; done
   rm -rf /Applications/MacClean.app
