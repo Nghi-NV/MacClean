@@ -29,15 +29,24 @@ struct MemoryView: View {
                isPresented: Binding(get: { !pending.isEmpty }, set: { if !$0 { pending = [] } })) {
             Button("Hủy", role: .cancel) {}
             Button("Thoát", role: .destructive) { pending.forEach { memory.quit($0) } }
-        } message: {
-            Text((pending.count > 1 ? pending.prefix(6).map { "• \($0.name) (\(Fmt.mem($0.bytes)))" } : [])
-                .joined(separator: "\n") + (pending.count > 1 ? "\n" : "") + "Dữ liệu chưa lưu sẽ bị mất."
-                + (services.isEmpty ? "" : "\nDịch vụ nền: \(services.values.sorted().joined(separator: ", ")). Tự chạy lại khi đăng nhập lần sau."))
-        }
+        } message: { Text(confirmMessage) }
         .alert("\(memory.stuck?.name ?? "") chưa thoát", isPresented: Binding(get: { memory.stuck != nil }, set: { if !$0 { memory.stuck = nil } })) {
             Button("Để sau", role: .cancel) {}
             Button("Buộc thoát", role: .destructive) { if let m = memory.stuck { memory.quit(m, force: true) } }
         } message: { Text("Có thể ứng dụng đang chờ bạn lưu dữ liệu.") }
+    }
+
+    private var confirmMessage: String {
+        var lines: [String] = []
+        if pending.count > 1 {
+            lines += pending.prefix(6).map { "• \($0.name) (\(Fmt.mem($0.bytes)))" }
+        }
+        lines.append("Dữ liệu chưa lưu sẽ bị mất.")
+        if !services.isEmpty {
+            let names = services.values.sorted().joined(separator: ", ")
+            lines.append("Dịch vụ nền: \(names). Tự chạy lại khi đăng nhập lần sau.")
+        }
+        return lines.joined(separator: "\n")
     }
 
     private func ask(_ list: [MemItem]) {
